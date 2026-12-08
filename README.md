@@ -4,6 +4,10 @@ Open-source, on-device face/person covering prototype for smart glasses, phone c
 
 > Honest limit: ordinary see-through glasses cannot blur a real person standing in front of you. They can blur photos/video they capture, warn you, or draw a cover patch on a display model. VR headsets can replace passthrough with a processed camera view, so real-time covering is possible there, with latency and safety limits.
 
+## Phone camera showcase (try it now)
+Open on your phone: **https://mijanurr04.github.io/halal-gaze-xr/**
+Tap **Start camera**, allow permission, and every detected face is covered in real time, on-device, with MediaPipe BlazeFace (Apache-2.0). No upload, no recording, no recognition, no gender/age inference. Source: [`docs/index.html`](docs/index.html). See [`docs/PHONE_DEMO.md`](docs/PHONE_DEMO.md).
+
 ## What works today (MVP)
 - Pure core: expand a face/person box, pixelate or solid-cover it, fail closed.
 - Webcam demo when OpenCV is installed: Haar face detection + cover every detected face.
