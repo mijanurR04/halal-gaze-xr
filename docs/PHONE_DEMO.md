@@ -8,9 +8,9 @@ Live demo: https://mijanurr04.github.io/halal-gaze-xr/
 3. Point the back camera at a face (or tap **Use front camera** for selfie view). Detected faces are covered in real time with a smooth 3D-style oval blur that tracks only the face; the rest of the scene stays clear.
 4. Choose **All faces** (default), **Girls mode**, or **Boys mode**, then Pixelate / Solid / Blur and cover size. Tap **Stop** to turn the camera off.
 
-Honest limit on Girls/Boys mode: the on-device model cannot reliably tell gender, and cannot reliably tell whether a child is under 10. We claim no gender/age detection and do no gender/age inference, so for safety every mode currently covers all detected faces equally. That way a wrong guess never leaves a face uncovered.
+Girls/Boys mode uses the open-source @vladmandic/face-api age/gender model (MIT, TensorFlow.js, on-device; loaded from CDN only when chosen). Girls mode covers estimated females aged 10+, Boys mode estimated males aged 10+, estimated under-10s are skipped, and a confidently-estimated opposite-gender adult is left uncovered. Accuracy limit: age can be off by years and gender guesses fail more with covered hair/face, side views, teens, or poor light — so uncertain/stale/missing estimates stay covered (fail-safe, see cover-decision.mjs), and a new face is covered until its first estimate.
 
-First load downloads the MediaPipe runtime + BlazeFace model (Apache-2.0) from CDN. After that, detection runs on-device: frames are never uploaded, recorded, or identified. All faces are covered equally — there is no gender, age, or identity inference, by design.
+First load downloads the MediaPipe runtime + BlazeFace model (Apache-2.0) from CDN. After that, detection runs on-device: frames are never uploaded, recorded, or identified. All-faces mode does no age/gender estimation; Girls/Boys mode estimates on-device only, never uploaded or stored. No identity inference ever.
 
 ## Enable GitHub Pages (repo owner, one time)
 Settings → Pages → Build and deployment → Source: **Deploy from a branch** → Branch: `main`, folder: `/docs` → Save. The demo then serves at the link above within a minute or two.

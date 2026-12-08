@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Halal Blur XR — Phone Camera Showcase</title>
-<meta name="description" content="Halal Blur XR: on-device real-time oval face blur in your phone browser. No upload, no recognition, no gender or age inference.">
+<meta name="description" content="Halal Blur XR: on-device real-time oval face blur in your phone browser. No upload, no recognition. Optional on-device age/gender estimate for Girls/Boys mode.">
 <style>
   :root { color-scheme: dark; --bg:#0b120e; --card:#142019; --ink:#eef6f0; --muted:#a9bcae; --accent:#35c759; --warn:#ffcf5c; }
   * { box-sizing:border-box; }
@@ -29,7 +29,7 @@
 <body>
 <main>
   <h1>Halal Blur XR — phone camera showcase</h1>
-  <p>Real-time face blur that runs <strong>on your phone</strong>. A smooth 3D-style oval follows <strong>only the face</strong> — everything else stays clear. No face recognition, no gender or age inference, no upload, no recording, no music, no ads.</p>
+  <p>Real-time face blur that runs <strong>on your phone</strong>. A smooth 3D-style oval follows <strong>only the face</strong> — everything else stays clear. No face recognition, no upload, no recording, no music, no ads. Girls/Boys mode adds an on-device age/gender <em>estimate</em> (a guess, never uploaded).</p>
 
   <div class="stage">
     <canvas id="view" width="720" height="960" aria-label="Camera view with detected faces covered"></canvas>
@@ -59,13 +59,14 @@
   </div>
   <p id="status" role="status">Tap “Start camera” and allow camera permission. First load downloads the open-source MediaPipe BlazeFace model (Apache-2.0); after that, detection stays on-device.</p>
 
-  <p class="note"><strong>Girls / Boys mode, honestly:</strong> you can choose your intention above, but the on-device model cannot reliably tell gender, and cannot reliably tell whether a child is under 10. We make no gender or age claim and do no gender/age inference. So for safety, <strong>every mode currently covers all detected faces</strong> — a wrong guess must never leave a face uncovered.</p>
+  <p class="note"><strong>Girls / Boys mode, honestly:</strong> an on-device age/gender model (@vladmandic/face-api, MIT) estimates each face. <strong>Girls mode</strong> covers estimated females aged 10+ and leaves a confidently-estimated adult male uncovered; <strong>Boys mode</strong> is the reverse. Estimated under-10 children are not covered. The model can be wrong — age by years, gender more often with covered hair/face, side views, or poor light — so anything uncertain stays covered (fail-safe), and a new face is covered until its first estimate arrives. Estimates never leave the phone and are never stored.</p>
   <p class="note"><strong>Honest limit:</strong> this covers faces the detector finds in the camera view. Detectors can miss side, covered, or far faces — it is a help for lowering the gaze, not a guarantee. Ordinary see-through glasses cannot blur a real person in direct vision; VR passthrough can, because that view is a camera feed like this one.</p>
-  <p>Open source (MIT): <a href="https://github.com/mijanurR04/halal-gaze-xr">github.com/mijanurR04/halal-gaze-xr</a>. Built with MediaPipe BlazeFace (Apache-2.0). No reverse engineering of any closed model.</p>
+  <p>Open source (MIT): <a href="https://github.com/mijanurR04/halal-gaze-xr">github.com/mijanurR04/halal-gaze-xr</a>. Built with MediaPipe BlazeFace (Apache-2.0) and @vladmandic/face-api age/gender model (MIT). No reverse engineering of any closed model.</p>
 </main>
 
 <script type="module">
 import { FilesetResolver, FaceDetector } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+import { decideCover } from "./cover-decision.mjs";
 
 const MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 const WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
@@ -121,7 +122,7 @@ async function start(){
     canvas.height = Math.round(video.videoHeight * scale);
     running = true; lastTs = -1;
     flipBtn.disabled = false; stopBtn.disabled = false;
-    badge.textContent = "On-device • covering all faces (safe default)";
+    badge.textContent = "On-device • " + whoLabel();
     setStatus("Running. Point the camera at a face — it should be covered in real time. Nothing is uploaded or recorded.");
     loop();
   } catch (e) {
@@ -160,7 +161,7 @@ function smoothBoxes(boxes){
       used.add(best);
       const t = tracked[best], k = 0.38; // easing factor
       next.push({ x: t.x + (b.x - t.x) * k, y: t.y + (b.y - t.y) * k,
-                  w: t.w + (b.w - t.w) * k, h: t.h + (b.h - t.h) * k, missed: 0 });
+                  w: t.w + (b.w - t.w) * k, h: t.h + (b.h - t.h) * k, missed: 0, est: t.est, estAt: t.estAt });
     } else {
       next.push({ ...b, missed: 0 });
     }
@@ -211,6 +212,73 @@ function coverOval(x, y, w, h){
   ctx.restore();
 }
 
+
+// --- Age/gender estimate (Girls/Boys mode only, loaded on demand) ---
+// @vladmandic/face-api (MIT): tiny face detector + ageGenderNet, TFJS,
+// fully on-device. Runs a few times a second on a downscaled copy of the
+// raw frame; MediaPipe above still detects + covers every frame, so a
+// face is covered from the first frame until an estimate says skip.
+const FACEAPI_JS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js";
+const FACEAPI_MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
+let faceapiReady = null, estimating = false, lastEstimate = 0;
+const estCanvas = document.createElement("canvas");
+
+function whoLabel(){
+  return whoSel.value === "girls" ? "Girls mode (estimate, fail-safe)"
+       : whoSel.value === "boys" ? "Boys mode (estimate, fail-safe)"
+       : "covering all faces";
+}
+function loadFaceApi(){
+  if (faceapiReady) return faceapiReady;
+  faceapiReady = (async () => {
+    setStatus("Loading on-device age/gender model…");
+    await new Promise((res, rej) => {
+      const sc = document.createElement("script");
+      sc.src = FACEAPI_JS; sc.onload = res; sc.onerror = rej;
+      document.head.appendChild(sc);
+    });
+    await window.faceapi.nets.tinyFaceDetector.loadFromUri(FACEAPI_MODELS);
+    await window.faceapi.nets.ageGenderNet.loadFromUri(FACEAPI_MODELS);
+    setStatus("Age/gender model ready. Uncertain faces stay covered.");
+  })().catch(e => { faceapiReady = null; throw e; });
+  return faceapiReady;
+}
+async function estimateAgeGender(){
+  if (estimating || whoSel.value === "all" || !running) return;
+  estimating = true;
+  try {
+    await loadFaceApi();
+    const scale = Math.min(1, 480 / Math.max(video.videoWidth, video.videoHeight));
+    estCanvas.width = Math.round(video.videoWidth * scale);
+    estCanvas.height = Math.round(video.videoHeight * scale);
+    estCanvas.getContext("2d").drawImage(video, 0, 0, estCanvas.width, estCanvas.height);
+    const results = await window.faceapi
+      .detectAllFaces(estCanvas, new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.45 }))
+      .withAgeAndGender();
+    const sx = canvas.width / estCanvas.width, sy = canvas.height / estCanvas.height;
+    const mirror = facing === "user";
+    for (const r of results) {
+      const b = r.detection.box;
+      let x = b.x * sx; if (mirror) x = canvas.width - x - b.width * sx;
+      const cx = x + b.width * sx / 2, cy = b.y * sy + b.height * sy / 2;
+      let best = null, bestDist = Infinity;
+      for (const t of tracked) {
+        const dx = (t.x + t.w/2) - cx, dy = (t.y + t.h/2) - cy;
+        const d = dx*dx + dy*dy;
+        if (d < bestDist) { bestDist = d; best = t; }
+      }
+      const reach = Math.max(b.width * sx, b.height * sy) * 1.4;
+      if (best && bestDist < reach * reach) {
+        best.est = { age: r.age, gender: r.gender, genderProbability: r.genderProbability };
+        best.estAt = performance.now();
+      }
+    }
+  } catch (e) {
+    // Model failed: estimates stay empty, decideCover covers everything.
+    setStatus("Age/gender model could not load, so all faces stay covered. " + (e && e.message ? e.message : ""));
+  } finally { estimating = false; }
+}
+
 function loop(){
   if (!running) return;
   raf = requestAnimationFrame(loop);
@@ -236,18 +304,30 @@ function loop(){
     if (mirror) x = canvas.width - x - b.width * sx;
     boxes.push({ x, y: b.originY * sy, w: b.width * sx, h: b.height * sy });
   }
-  // Girls/Boys is the user's chosen intention only: no gender/age inference
-  // exists in this model, so every mode safely covers all detected faces.
-  for (const b of smoothBoxes(boxes)) coverOval(b.x, b.y, b.w, b.h);
+  const now = performance.now();
+  if (whoSel.value !== "all" && now - lastEstimate > 450) {
+    lastEstimate = now; estimateAgeGender();
+  }
+  let covered = 0;
+  for (const b of smoothBoxes(boxes)) {
+    const fresh = b.est && now - (b.estAt || 0) < 4000 ? b.est : null;
+    if (decideCover(whoSel.value, fresh)) { coverOval(b.x, b.y, b.w, b.h); covered++; }
+  }
   badge.textContent = boxes.length
-    ? `On-device • ${boxes.length} face${boxes.length > 1 ? "s" : ""} covered`
+    ? `On-device • ${covered}/${boxes.length} covered • ${whoLabel()}`
     : "On-device • no face detected";
 }
 
 whoSel.addEventListener("change", () => {
-  setStatus(whoSel.value === "all"
-    ? "All faces mode: every detected face is covered."
-    : "Girls/Boys mode noted as your intention. The model cannot reliably tell gender or under-10 age, so for safety all detected faces stay covered — no gender/age inference.");
+  if (whoSel.value === "all") {
+    setStatus("All faces mode: every detected face is covered.");
+  } else {
+    setStatus((whoSel.value === "girls" ? "Girls" : "Boys") +
+      " mode: covering estimated " + (whoSel.value === "girls" ? "females" : "males") +
+      " aged 10+. Under-10s skipped, uncertain faces stay covered.");
+    lastEstimate = 0;
+    if (running) estimateAgeGender(); else loadFaceApi().catch(() => {});
+  }
 });
 startBtn.addEventListener("click", start);
 stopBtn.addEventListener("click", stop);
